@@ -1,0 +1,70 @@
+{{/* ─── Zipkin Deployment ─────────────────────────────────── */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zipkin
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: zipkin
+    role: backend
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.zipkin }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: zipkin
+  template:
+    metadata:
+      labels:
+        app: zipkin
+        role: backend
+    spec:
+      containers:
+        - name: zipkin
+          image: {{ .Values.images.zipkin.repository }}:{{ .Values.images.zipkin.tag }}
+          imagePullPolicy: {{ .Values.images.zipkin.pullPolicy }}
+          ports:
+            - containerPort: 9411
+          env:
+            - name: STORAGE_TYPE
+              value: "mem"
+          resources:
+            {{- toYaml .Values.resources.zipkin | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9411
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9411
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+---
+{{/* ─── Zipkin Service ────────────────────────────────────── */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: zipkin
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: zipkin
+    role: backend
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: zipkin
+  ports:
+    - name: http
+      port: 9411
+      targetPort: 9411
+      nodePort: {{ .Values.zipkin.nodePort }}
+  type: NodePort

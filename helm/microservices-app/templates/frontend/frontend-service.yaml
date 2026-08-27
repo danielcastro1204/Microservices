@@ -1,0 +1,30 @@
+{{/*
+─── Frontend Service — Selector dinámico Blue/Green ──────────────────────────
+El selector `version` se fija en el valor de `blueGreen.activeVersion`.
+Cambiar activeVersion y hacer `helm upgrade` redirige el tráfico al instante.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: {{ .Values.namespaces.front }}
+  labels:
+    app: frontend
+    role: frontend
+    active-version: {{ .Values.blueGreen.activeVersion }}
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    service.kubernetes.io/blue-green-active: {{ .Values.blueGreen.activeVersion | quote }}
+    service.kubernetes.io/description: >
+      Selector dinámico Blue/Green. Cambia activeVersion con:
+      helm upgrade --reuse-values --set blueGreen.activeVersion=blue|green
+spec:
+  selector:
+    app: frontend
+    version: {{ .Values.blueGreen.activeVersion }}   # ← clave del Blue/Green
+  type: NodePort
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      nodePort: {{ .Values.frontend.nodePort }}

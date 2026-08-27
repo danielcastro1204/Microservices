@@ -1,0 +1,56 @@
+{{/* ─── Frontend GREEN — Estrategia: Blue/Green ─────────────── */}}
+{{- if .Values.blueGreen.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-green
+  namespace: {{ .Values.namespaces.front }}
+  labels:
+    app: frontend
+    role: frontend
+    version: green
+    deployment-strategy: blue-green
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    deployment.kubernetes.io/strategy: "Blue/Green"
+    deployment.kubernetes.io/color: "green"
+    deployment.kubernetes.io/description: >
+      Versión GREEN del frontend. Para activar esta versión:
+      helm upgrade --reuse-values --set blueGreen.activeVersion=green
+spec:
+  replicas: {{ .Values.blueGreen.green.replicas }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: frontend
+      version: green
+  template:
+    metadata:
+      labels:
+        app: frontend
+        role: frontend
+        version: green
+        deployment-color: green
+    spec:
+      containers:
+        - name: frontend
+          image: {{ .Values.images.frontend.repository }}:{{ .Values.blueGreen.green.tag }}
+          imagePullPolicy: {{ .Values.images.frontend.pullPolicy }}
+          ports:
+            - containerPort: 80
+          resources:
+            {{- toYaml .Values.resources.frontend | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 20
+            periodSeconds: 15
+{{- end }}

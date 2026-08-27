@@ -1,0 +1,126 @@
+{{/*
+─── CronJob de escalado programado ─────────────────────────────────────────
+Escala los servicios según la hora del día para optimizar recursos.
+*/}}
+{{- if .Values.cronScaling.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: scheduler-scaler
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    {{- include "microservices-app.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: scheduler-scaler-role
+  labels:
+    {{- include "microservices-app.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale", "deployments"]
+    verbs: ["get", "update", "patch"]
+  # HPA permission: CronJobs update minReplicas on the HPA instead of scaling
+  # deployments directly. This lets the HPA take over from the new floor value
+  # without immediately fighting back to the old minReplicas.
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: scheduler-scaler-binding
+  labels:
+    {{- include "microservices-app.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: scheduler-scaler
+    namespace: {{ .Values.namespaces.back }}
+roleRef:
+  kind: ClusterRole
+  name: scheduler-scaler-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: scale-up-work-hours
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: scheduler-scaler
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cronScaling.scaleUp.schedule | quote }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: scheduler-scaler
+          restartPolicy: OnFailure
+          containers:
+            - name: kubectl
+              image: bitnami/kubectl:1.30
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  echo "=== Scale UP — hora punta ($(date)) ==="
+                  # Patch HPA minReplicas so the autoscaler scales up to at least the
+                  # desired floor. Direct kubectl scale is immediately overridden by HPA.
+                  kubectl -n {{ .Values.namespaces.back }} patch hpa auth-api-hpa \
+                    --type=merge -p '{"spec":{"minReplicas":{{ .Values.cronScaling.scaleUp.authApiReplicas }}}}'
+                  kubectl -n {{ .Values.namespaces.back }} patch hpa todos-api-hpa \
+                    --type=merge -p '{"spec":{"minReplicas":{{ .Values.cronScaling.scaleUp.todosApiReplicas }}}}'
+                  # users-api has no HPA — scale directly
+                  kubectl -n {{ .Values.namespaces.back }} scale deploy/users-api \
+                    --replicas={{ .Values.cronScaling.scaleUp.usersApiReplicas }}
+                  # frontend: patch the active deployment's HPA
+                  kubectl -n {{ .Values.namespaces.front }} patch hpa frontend-hpa \
+                    --type=merge -p '{"spec":{"minReplicas":{{ .Values.cronScaling.scaleUp.frontendReplicas }}}}'
+                  echo "=== Scale UP completado ==="
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: scale-down-night
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: scheduler-scaler
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cronScaling.scaleDown.schedule | quote }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: scheduler-scaler
+          restartPolicy: OnFailure
+          containers:
+            - name: kubectl
+              image: bitnami/kubectl:1.30
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  echo "=== Scale DOWN — noche ($(date)) ==="
+                  # Patch HPA minReplicas so the autoscaler scales down to the new floor.
+                  kubectl -n {{ .Values.namespaces.back }} patch hpa auth-api-hpa \
+                    --type=merge -p '{"spec":{"minReplicas":{{ .Values.cronScaling.scaleDown.authApiReplicas }}}}'
+                  kubectl -n {{ .Values.namespaces.back }} patch hpa todos-api-hpa \
+                    --type=merge -p '{"spec":{"minReplicas":{{ .Values.cronScaling.scaleDown.todosApiReplicas }}}}'
+                  # users-api has no HPA — scale directly
+                  kubectl -n {{ .Values.namespaces.back }} scale deploy/users-api \
+                    --replicas={{ .Values.cronScaling.scaleDown.usersApiReplicas }}
+                  # frontend: restore HPA minReplicas
+                  kubectl -n {{ .Values.namespaces.front }} patch hpa frontend-hpa \
+                    --type=merge -p '{"spec":{"minReplicas":{{ .Values.cronScaling.scaleDown.frontendReplicas }}}}'
+                  echo "=== Scale DOWN completado ==="
+{{- end }}

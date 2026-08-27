@@ -1,0 +1,87 @@
+{{/* ─── Users-API — Estrategia: Rolling Update ───────────── */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: users-api
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: users-api
+    role: backend
+    deployment-strategy: rolling-update
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    deployment.kubernetes.io/strategy: "RollingUpdate"
+    deployment.kubernetes.io/description: "Zero-downtime rolling update"
+spec:
+  replicas: {{ .Values.replicas.usersApi }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: users-api
+  template:
+    metadata:
+      labels:
+        app: users-api
+        role: backend
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8083"
+        prometheus.io/path: "/prometheus"
+    spec:
+      containers:
+        - name: users-api
+          image: {{ .Values.images.usersApi.repository }}:{{ .Values.images.usersApi.tag }}
+          imagePullPolicy: {{ .Values.images.usersApi.pullPolicy }}
+          ports:
+            - containerPort: 8083
+          env:
+            - name: SERVER_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: SERVER_PORT
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: JWT_SECRET
+            - name: ZIPKIN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ZIPKIN_URL
+            - name: SPRING_ZIPKIN_BASEURL
+              value: {{ .Values.config.springZipkinBaseUrl | quote }}
+          resources:
+            {{- toYaml .Values.resources.usersApi | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: 8083
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket:
+              port: 8083
+            initialDelaySeconds: 90
+            periodSeconds: 20
+---
+{{/* ─── Users-API Service ───────────────────────────────── */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: users-api
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: users-api
+    role: backend
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: users-api
+  ports:
+    - name: http
+      port: 8083
+      targetPort: 8083
+  type: ClusterIP

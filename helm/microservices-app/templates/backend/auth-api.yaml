@@ -1,0 +1,116 @@
+{{/*
+─── Auth-API Estable — Estrategia: Rolling Update + Canary ─────────────────
+El Deployment "estable" recibe el grueso del tráfico.
+El Service selecciona `app: auth-api` (incluye también el Canary),
+distribuyendo carga proporcionalmente por número de pods.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-api
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: auth-api
+    role: backend
+    track: stable
+    deployment-strategy: rolling-update
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    deployment.kubernetes.io/strategy: "RollingUpdate + Canary"
+    deployment.kubernetes.io/description: >
+      Deployment estable. El canary (auth-api-canary) comparte el Service
+      y recibe tráfico proporcional a sus réplicas.
+spec:
+  {{- if .Values.canary.enabled }}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.canary.stableReplicas }}
+  {{- end }}
+  {{- else }}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas.authApi | default 1 }}
+  {{- end }}
+  {{- end }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: auth-api
+      track: stable
+  template:
+    metadata:
+      labels:
+        app: auth-api
+        role: backend
+        track: stable
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      containers:
+        - name: auth-api
+          image: {{ .Values.images.authApi.repository }}:{{ .Values.images.authApi.tag }}
+          imagePullPolicy: {{ .Values.images.authApi.pullPolicy }}
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AUTH_API_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: AUTH_API_PORT
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: JWT_SECRET
+            - name: USERS_API_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: USERS_API_ADDRESS
+            - name: ZIPKIN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ZIPKIN_URL
+          resources:
+            {{- toYaml .Values.resources.authApi | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /version
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /version
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 15
+---
+{{/*
+─── Auth-API Service ─────────────────────────────────────────────────────────
+Selecciona `app: auth-api` SIN filtrar por `track`, de modo que tanto el
+Deployment estable como el Canary reciben tráfico (distribución por réplicas).
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-api
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: auth-api
+    role: backend
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    service.kubernetes.io/description: >
+      Servicio compartido entre el deployment estable y el canary.
+      El balance de carga es proporcional al número de pods de cada track.
+spec:
+  selector:
+    app: auth-api     # ← NO filtra por track: incluye stable + canary
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  type: ClusterIP

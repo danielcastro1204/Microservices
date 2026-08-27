@@ -1,0 +1,77 @@
+{{/*
+═══════════════════════════════════════════════════════════════════
+  CERT-MANAGER — ClusterIssuers y Certificate
+═══════════════════════════════════════════════════════════════════
+
+Se crean DOS ClusterIssuers:
+  1. selfsigned-issuer: para entornos locales/desarrollo
+  2. letsencrypt-prod:  para entornos con dominio público real
+
+El issuer activo se elige via: certManager.issuerType = "selfsigned" | "letsencrypt"
+*/}}
+{{- if .Values.certManager.enabled }}
+
+# ─── ClusterIssuer: Self-Signed (siempre disponible) ─────────────────────────
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .Values.certManager.selfsigned.issuerName }}
+  labels:
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/description: >
+      Emisor self-signed para desarrollo local.
+      Genera certificados firmados por sí mismos (no confiables por navegadores).
+spec:
+  selfSigned: {}
+
+---
+# ─── ClusterIssuer: Let's Encrypt (para producción/staging) ──────────────────
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .Values.certManager.letsencrypt.issuerName }}
+  labels:
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/description: >
+      Emisor ACME (Let's Encrypt). Requiere dominio público y acceso HTTP/DNS.
+      Para staging usar: https://acme-staging-v02.api.letsencrypt.org/directory
+spec:
+  acme:
+    server: {{ .Values.certManager.letsencrypt.server }}
+    email: {{ .Values.certManager.letsencrypt.email }}
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            class: {{ .Values.ingress.className }}
+
+---
+# ─── Certificate: Frontend TLS ───────────────────────────────────────────────
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: frontend-tls
+  namespace: {{ .Values.namespaces.front }}
+  labels:
+    app: frontend
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/issuer-type: {{ .Values.certManager.issuerType | quote }}
+spec:
+  secretName: {{ .Values.certManager.certificate.secretName }}
+  duration: 2160h
+  renewBefore: 360h
+  dnsNames:
+    - {{ .Values.certManager.certificate.domain }}
+    {{- range .Values.certManager.certificate.extraDomains }}
+    - {{ . }}
+    {{- end }}
+  issuerRef:
+    name: {{ include "microservices-app.certIssuerName" . }}
+    kind: ClusterIssuer
+    group: cert-manager.io
+
+{{- end }}

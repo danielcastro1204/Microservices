@@ -1,0 +1,106 @@
+{{/*
+═══════════════════════════════════════════════════════════════════
+  ESTRATEGIA #3: CANARY — Auth-API Canary Deployment
+═══════════════════════════════════════════════════════════════════
+
+Cómo funciona:
+  - El Service `auth-api` selecciona pods con `app: auth-api` (sin `track`).
+  - Tanto el Deployment estable (track: stable) como este canary
+    (track: canary) reciben tráfico proporcionalmente.
+  - Peso ≈ canaryReplicas / (stableReplicas + canaryReplicas)
+
+Gestión del ciclo de vida del canary:
+  ┌─────────────────────────────────────────────────────────────────┐
+  │ PROMOVER: escalar canary a 0, actualizar imagen estable y      │
+  │           escalar estable a réplicas finales.                  │
+  │           → bash scripts/canary-promote.sh                     │
+  │                                                                 │
+  │ ROLLBACK: escalar canary a 0 y dejar estable sin cambios.      │
+  │           → bash scripts/canary-rollback.sh                    │
+  └─────────────────────────────────────────────────────────────────┘
+*/}}
+{{- if .Values.canary.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-api-canary
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: auth-api
+    role: backend
+    track: canary
+    deployment-strategy: canary
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    deployment.kubernetes.io/strategy: "Canary"
+    deployment.kubernetes.io/canary-weight: >
+      {{ div (mul .Values.canary.canaryReplicas 100)
+             (add .Values.canary.stableReplicas .Values.canary.canaryReplicas) }}%
+    deployment.kubernetes.io/description: >
+      Canary para auth-api. Recibe ~{{ div (mul .Values.canary.canaryReplicas 100)
+      (add .Values.canary.stableReplicas .Values.canary.canaryReplicas) }}% del tráfico.
+spec:
+  replicas: {{ .Values.canary.canaryReplicas }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: auth-api
+      track: canary
+  template:
+    metadata:
+      labels:
+        app: auth-api
+        role: backend
+        track: canary
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      containers:
+        - name: auth-api
+          image: {{ .Values.images.authApi.repository }}:{{ .Values.canary.tag }}
+          imagePullPolicy: {{ .Values.images.authApi.pullPolicy }}
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AUTH_API_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: AUTH_API_PORT
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: JWT_SECRET
+            - name: USERS_API_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: USERS_API_ADDRESS
+            - name: ZIPKIN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ZIPKIN_URL
+            # Variable de entorno para identificar que es el canary en logs/traces
+            - name: DEPLOY_TRACK
+              value: "canary"
+            - name: CANARY_VERSION
+              value: {{ .Values.canary.tag | quote }}
+          resources:
+            {{- toYaml .Values.resources.authApiCanary | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /version
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /version
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 15
+{{- end }}

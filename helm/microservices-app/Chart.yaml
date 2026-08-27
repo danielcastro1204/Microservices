@@ -1,0 +1,25 @@
+apiVersion: v2
+name: microservices-app
+description: >
+  Helm chart completo para la aplicación de microservicios.
+  Incluye: frontend (Blue/Green), auth-api (Canary), todos-api,
+  users-api, log-message-processor, zipkin, redis, cert-manager,
+  NetworkPolicies, HPA y CronJob de escalado programado.
+
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+
+keywords:
+  - microservices
+  - kubernetes
+  - blue-green
+  - canary
+  - cert-manager
+
+maintainers:
+  - name: DevOps Team
+    email: devops@example.com
+
+annotations:
+  category: Application

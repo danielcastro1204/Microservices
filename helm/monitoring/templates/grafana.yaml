@@ -1,0 +1,254 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: grafana
+    {{- include "monitoring.labels" . | nindent 4 }}
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+        editable: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards-provider
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: grafana
+    {{- include "monitoring.labels" . | nindent 4 }}
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: 'default'
+        orgId: 1
+        folder: 'Microservices App'
+        type: file
+        disableDeletion: false
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-k8s
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: grafana
+    {{- include "monitoring.labels" . | nindent 4 }}
+data:
+  microservices.json: |
+    {
+      "title": "Microservices App — K8s Overview",
+      "uid": "microservices-k8s",
+      "version": 1,
+      "schemaVersion": 38,
+      "refresh": "30s",
+      "time": {"from": "now-1h", "to": "now"},
+      "panels": [
+        {
+          "id": 1, "type": "stat", "gridPos": {"x":0,"y":0,"w":4,"h":4},
+          "title": "Pods Running",
+          "targets": [{"expr": "count(kube_pod_status_phase{namespace=~'back|front|db',phase='Running'})", "legendFormat": "Pods"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+          "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"color":"red","value":0},{"color":"yellow","value":3},{"color":"green","value":5}]}}}
+        },
+        {
+          "id": 2, "type": "stat", "gridPos": {"x":4,"y":0,"w":4,"h":4},
+          "title": "Reinicios de pods (5m)",
+          "targets": [{"expr": "sum(rate(kube_pod_container_status_restarts_total{namespace=~'back|front|db'}[5m])) * 300", "legendFormat": "Reinicios"}],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+          "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"color":"green","value":0},{"color":"yellow","value":1},{"color":"red","value":3}]}}}
+        },
+        {
+          "id": 3, "type": "gauge", "gridPos": {"x":8,"y":0,"w":4,"h":4},
+          "title": "CPU nodo %",
+          "targets": [{"expr": "100 - (avg by(instance)(irate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)", "legendFormat": "CPU %"}],
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "thresholds": {"steps": [{"color":"green","value":0},{"color":"yellow","value":70},{"color":"red","value":85}]}}}
+        },
+        {
+          "id": 4, "type": "gauge", "gridPos": {"x":12,"y":0,"w":4,"h":4},
+          "title": "Memoria nodo %",
+          "targets": [{"expr": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100", "legendFormat": "Mem %"}],
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "thresholds": {"steps": [{"color":"green","value":0},{"color":"yellow","value":70},{"color":"red","value":85}]}}}
+        },
+        {
+          "id": 5, "type": "stat", "gridPos": {"x":16,"y":0,"w":4,"h":4},
+          "title": "Blue/Green Activo",
+          "targets": [
+            {"expr": "kube_deployment_status_replicas_available{namespace='front',deployment='frontend-blue'}", "legendFormat": "blue"},
+            {"expr": "kube_deployment_status_replicas_available{namespace='front',deployment='frontend-green'}", "legendFormat": "green"}
+          ],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "orientation": "horizontal"},
+          "fieldConfig": {"defaults": {"color": {"mode": "fixed"}},
+            "overrides": [
+              {"matcher": {"id": "byName", "options": "blue"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+              {"matcher": {"id": "byName", "options": "green"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]}
+            ]
+          }
+        },
+        {
+          "id": 6, "type": "stat", "gridPos": {"x":20,"y":0,"w":4,"h":4},
+          "title": "Canary Weight",
+          "targets": [{
+            "expr": "kube_deployment_status_replicas_available{namespace='back',deployment='auth-api-canary'} / (kube_deployment_status_replicas_available{namespace='back',deployment=~'auth-api|auth-api-canary'}) * 100",
+            "legendFormat": "Canary %"
+          }, {
+            "expr": "kube_deployment_status_replicas_available{namespace='back',deployment='auth-api-canary'} / scalar(sum(kube_deployment_status_replicas_available{namespace='back',deployment=~'auth-api|auth-api-canary'})) * 100",
+            "legendFormat": "Canary % (total)"
+          }],
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "thresholds": {"steps": [{"color":"green","value":0},{"color":"yellow","value":30},{"color":"red","value":50}]}}}
+        },
+        {
+          "id": 7, "type": "timeseries", "gridPos": {"x":0,"y":4,"w":12,"h":8},
+          "title": "CPU por pod (back + front)",
+          "targets": [{"expr": "sum(rate(container_cpu_usage_seconds_total{namespace=~'back|front',container!='',container!='POD'}[5m])) by (pod)", "legendFormat": "{{`{{pod}}`}}"}],
+          "fieldConfig": {"defaults": {"unit": "short"}}
+        },
+        {
+          "id": 8, "type": "timeseries", "gridPos": {"x":12,"y":4,"w":12,"h":8},
+          "title": "Memoria por pod (back + front)",
+          "targets": [{"expr": "sum(container_memory_working_set_bytes{namespace=~'back|front',container!='',container!='POD'}) by (pod)", "legendFormat": "{{`{{pod}}`}}"}],
+          "fieldConfig": {"defaults": {"unit": "bytes"}}
+        },
+        {
+          "id": 9, "type": "timeseries", "gridPos": {"x":0,"y":12,"w":24,"h":7},
+          "title": "Estado de Deployments",
+            "targets": [
+            {"expr": "kube_deployment_status_replicas_available{namespace=~'back|front|db'}", "legendFormat": "{{`{{deployment}}`}} disponibles"},
+            {"expr": "kube_deployment_spec_replicas{namespace=~'back|front|db'}", "legendFormat": "{{`{{deployment}}`}} deseadas"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short"}}
+        },
+        {
+          "id": 10, "type": "timeseries", "gridPos": {"x":0,"y":19,"w":12,"h":7},
+          "title": "HPA — réplicas actuales vs deseadas",
+            "targets": [
+            {"expr": "kube_horizontalpodautoscaler_status_current_replicas{namespace=~'back|front'}", "legendFormat": "{{`{{horizontalpodautoscaler}}`}} actual"},
+            {"expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=~'back|front'}", "legendFormat": "{{`{{horizontalpodautoscaler}}`}} deseadas"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short"}}
+        },
+        {
+          "id": 11, "type": "timeseries", "gridPos": {"x":12,"y":19,"w":12,"h":7},
+          "title": "Canary vs Stable — réplicas auth-api",
+          "targets": [
+            {"expr": "kube_deployment_status_replicas_available{deployment='auth-api'}", "legendFormat": "auth-api stable"},
+            {"expr": "kube_deployment_status_replicas_available{deployment='auth-api-canary'}", "legendFormat": "auth-api canary"}
+          ],
+          "fieldConfig": {"defaults": {"unit": "short"}}
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: grafana
+    {{- include "monitoring.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      containers:
+        - name: grafana
+          image: {{ .Values.images.grafana.repository }}:{{ .Values.images.grafana.tag }}
+          imagePullPolicy: {{ .Values.images.grafana.pullPolicy }}
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: {{ .Values.grafana.anonymousEnabled | quote }}
+            - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+              value: "Viewer"
+            - name: GF_AUTH_DISABLE_LOGIN_FORM
+              value: "false"
+            - name: GF_SECURITY_ADMIN_USER
+              value: {{ .Values.grafana.adminUser | quote }}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: {{ .Values.grafana.adminPassword | quote }}
+            - name: GF_SERVER_HTTP_PORT
+              value: "3000"
+          volumeMounts:
+            - name: datasources
+              mountPath: /etc/grafana/provisioning/datasources
+            - name: dashboards-provider
+              mountPath: /etc/grafana/provisioning/dashboards
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+            - name: storage
+              mountPath: /var/lib/grafana
+          resources:
+            {{- toYaml .Values.grafana.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+      volumes:
+        - name: datasources
+          configMap:
+            name: grafana-datasources
+        - name: dashboards-provider
+          configMap:
+            name: grafana-dashboards-provider
+        - name: dashboards
+          configMap:
+            name: grafana-dashboard-k8s
+        - name: storage
+          {{- if .Values.grafana.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: grafana-data-pvc
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: grafana
+    {{- include "monitoring.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: grafana
+  type: NodePort
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+      nodePort: {{ .Values.grafana.nodePort }}

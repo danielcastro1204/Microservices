@@ -1,0 +1,234 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: prometheus
+    {{- include "monitoring.labels" . | nindent 4 }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: {{ .Values.prometheus.scrapeInterval }}
+      evaluation_interval: {{ .Values.prometheus.evaluationInterval }}
+      external_labels:
+        cluster: 'local-k8s'
+        environment: 'development'
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets:
+                - alertmanager:9093
+
+    rule_files:
+      - /etc/prometheus/rules/*.yml
+
+    scrape_configs:
+
+      # ── API Server ──────────────────────────────────────────────
+      - job_name: 'kubernetes-apiservers'
+        kubernetes_sd_configs:
+          - role: endpoints
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: default;kubernetes;https
+
+      # ── Kubelets ─────────────────────────────────────────────────
+      - job_name: 'kubernetes-nodes'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+
+      # ── cAdvisor ─────────────────────────────────────────────────
+      - job_name: 'kubernetes-cadvisor'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+
+      # ── Services con anotación prometheus.io/scrape ───────────────
+      - job_name: 'kubernetes-service-endpoints'
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - action: labelmap
+            regex: __meta_kubernetes_service_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_service_name]
+            action: replace
+            target_label: kubernetes_name
+
+      # ── Pods con anotación prometheus.io/scrape ───────────────────
+      - job_name: 'kubernetes-pods'
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - action: labelmap
+            regex: __meta_kubernetes_pod_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: kubernetes_pod_name
+
+      # ── node-exporter ────────────────────────────────────────────
+      - job_name: 'node-exporter'
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces:
+              names: [{{ .Values.namespace }}]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_endpoints_name]
+            action: keep
+            regex: node-exporter
+
+      # ── kube-state-metrics ───────────────────────────────────────
+      - job_name: 'kube-state-metrics'
+        static_configs:
+          - targets: ['kube-state-metrics:8080']
+
+  alerts.yml: |
+    groups:
+      - name: microservices-app
+        interval: 30s
+        rules:
+
+          - alert: PodCrashLooping
+            expr: rate(kube_pod_container_status_restarts_total[5m]) * 300 > 1
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Pod {{`{{ $labels.pod }}`}} en CrashLoop"
+              description: "El pod {{`{{ $labels.pod }}`}} se ha reiniciado {{`{{ $value | humanize }}`}} veces en 5 min."
+
+          - alert: PodNotRunning
+            expr: kube_pod_status_phase{phase!~"Running|Succeeded"} == 1
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Pod {{`{{ $labels.pod }}`}} no está corriendo"
+              description: "Estado actual: {{`{{ $labels.phase }}`}}"
+
+          - alert: NodeCPUHigh
+            expr: 100 - (avg by(instance)(irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "CPU alta en nodo {{`{{ $labels.instance }}`}}"
+              description: "CPU al {{`{{ $value | humanize }}`}}%"
+
+          - alert: NodeMemoryHigh
+            expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 85
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Memoria alta en nodo {{`{{ $labels.instance }}`}}"
+              description: "Uso de memoria al {{`{{ $value | humanize }}`}}%"
+
+          - alert: NodeDiskHigh
+            expr: 100 - ((node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) * 100) > 80
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Disco casi lleno en {{`{{ $labels.instance }}`}}"
+              description: "Uso de disco al {{`{{ $value | humanize }}`}}%"
+
+          - alert: DeploymentUnavailable
+            expr: kube_deployment_status_replicas_available == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Deployment {{`{{ $labels.deployment }}`}} sin réplicas"
+              description: "Namespace: {{`{{ $labels.namespace }}`}}"
+
+          - alert: NodeNotReady
+            expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Nodo {{`{{ $labels.node }}`}} no está Ready"
+
+          - alert: CanaryPodCrashLooping
+            expr: |
+              rate(kube_pod_container_status_restarts_total{
+                namespace="back",
+                pod=~"auth-api-canary-.*"
+              }[5m]) * 300 > 1
+            for: 3m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Pod CANARY auth-api en CrashLoop"
+              description: >
+                El pod canary {{`{{ $labels.pod }}`}} se reinicia con alta frecuencia.
+                Considera hacer rollback: bash scripts/canary-rollback.sh
+
+          - alert: CanaryReplicasMissing
+            expr: |
+              kube_deployment_spec_replicas{namespace="back",deployment="auth-api-canary"} > 0
+              and
+              kube_deployment_status_replicas_available{namespace="back",deployment="auth-api-canary"} == 0
+            for: 3m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Deployment CANARY auth-api sin réplicas disponibles"
+              description: >
+                El deployment canary tiene réplicas deseadas pero ninguna disponible.
+                Revisa los logs: kubectl -n back logs -l app=auth-api,track=canary
+                Considera hacer rollback: bash scripts/canary-rollback.sh

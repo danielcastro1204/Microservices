@@ -1,0 +1,97 @@
+# =============================================================================
+# values.yaml — Monitoring Stack (Prometheus + Grafana + Alertmanager)
+# =============================================================================
+
+namespace: monitoring
+
+images:
+  prometheus:
+    repository: prom/prometheus
+    tag: "v2.51.0"
+    pullPolicy: IfNotPresent
+  alertmanager:
+    repository: prom/alertmanager
+    tag: "v0.27.0"
+    pullPolicy: IfNotPresent
+  grafana:
+    repository: grafana/grafana
+    tag: "10.4.0"
+    pullPolicy: IfNotPresent
+  nodeExporter:
+    repository: prom/node-exporter
+    tag: "v1.7.0"
+    pullPolicy: IfNotPresent
+  kubeStateMetrics:
+    repository: registry.k8s.io/kube-state-metrics/kube-state-metrics
+    tag: "v2.12.0"
+    pullPolicy: IfNotPresent
+
+prometheus:
+  retention: "7d"
+  scrapeInterval: "15s"
+  evaluationInterval: "15s"
+  nodePort: 30090
+  persistence:
+    enabled: true
+    size: "5Gi"
+    storageClass: ""
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "200m"
+    limits:
+      memory: "512Mi"
+      cpu: "500m"
+
+alertmanager:
+  nodePort: 30093
+  webhookUrl: "http://localhost:5001/alerts"
+  resolveTimeout: "5m"
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "50m"
+    limits:
+      memory: "128Mi"
+      cpu: "100m"
+
+grafana:
+  nodePort: 30030
+  adminUser: "admin"
+  adminPassword: "admin"
+  anonymousEnabled: "true"
+  persistence:
+    enabled: true
+    size: "2Gi"
+    storageClass: ""
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "300m"
+
+nodeExporter:
+  resources:
+    requests:
+      memory: "32Mi"
+      cpu: "50m"
+    limits:
+      memory: "64Mi"
+      cpu: "100m"
+
+kubeStateMetrics:
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "100m"
+    limits:
+      memory: "128Mi"
+      cpu: "250m"
+
+# Namespaces de la aplicación que Prometheus monitoreará
+appNamespaces:
+  - front
+  - back
+  - db

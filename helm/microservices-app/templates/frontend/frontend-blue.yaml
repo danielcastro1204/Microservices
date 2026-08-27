@@ -1,0 +1,73 @@
+{{/*
+═══════════════════════════════════════════════════════════════════
+  ESTRATEGIA #2: BLUE/GREEN — Frontend (versión BLUE)
+═══════════════════════════════════════════════════════════════════
+
+Blue/Green funciona manteniendo dos Deployments idénticos ("blue" y
+"green") en paralelo. El Service apunta solo a la versión activa,
+controlada por `blueGreen.activeVersion`.
+
+Flujo de despliegue Blue/Green:
+  1. El tráfico va a GREEN (versión actual en producción).
+  2. Se actualiza el Deployment BLUE con la nueva versión.
+  3. Se verifica que BLUE funciona correctamente.
+  4. Se cambia el Service para apuntar a BLUE:
+       helm upgrade --reuse-values --set blueGreen.activeVersion=blue
+  5. Si hay problemas, revertir en segundos:
+       helm upgrade --reuse-values --set blueGreen.activeVersion=green
+*/}}
+{{- if .Values.blueGreen.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-blue
+  namespace: {{ .Values.namespaces.front }}
+  labels:
+    app: frontend
+    role: frontend
+    version: blue
+    deployment-strategy: blue-green
+    {{- include "microservices-app.labels" . | nindent 4 }}
+  annotations:
+    deployment.kubernetes.io/strategy: "Blue/Green"
+    deployment.kubernetes.io/color: "blue"
+    deployment.kubernetes.io/description: >
+      Versión BLUE del frontend. Para activar esta versión:
+      helm upgrade --reuse-values --set blueGreen.activeVersion=blue
+spec:
+  replicas: {{ .Values.blueGreen.blue.replicas }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: frontend
+      version: blue
+  template:
+    metadata:
+      labels:
+        app: frontend
+        role: frontend
+        version: blue
+        deployment-color: blue
+    spec:
+      containers:
+        - name: frontend
+          image: {{ .Values.images.frontend.repository }}:{{ .Values.blueGreen.blue.tag }}
+          imagePullPolicy: {{ .Values.images.frontend.pullPolicy }}
+          ports:
+            - containerPort: 80
+          resources:
+            {{- toYaml .Values.resources.frontend | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 20
+            periodSeconds: 15
+{{- end }}

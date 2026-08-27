@@ -1,0 +1,77 @@
+╔══════════════════════════════════════════════════════════════════╗
+║         Microservices App — desplegado con Helm ✓               ║
+╚══════════════════════════════════════════════════════════════════╝
+
+Release : {{ .Release.Name }}
+Chart   : {{ .Chart.Name }}-{{ .Chart.Version }}
+Namespace: (múltiples — ver abajo)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ESTRATEGIAS DE DESPLIEGUE ACTIVAS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  [1] ROLLING UPDATE — todos los servicios de backend
+      Garantiza zero-downtime (maxSurge={{ .Values.rollingUpdate.maxSurge }}, maxUnavailable={{ .Values.rollingUpdate.maxUnavailable }})
+
+{{- if .Values.blueGreen.enabled }}
+  [2] BLUE/GREEN — Frontend (namespace: {{ .Values.namespaces.front }})
+      Versión activa: {{ .Values.blueGreen.activeVersion | upper }}
+      Para cambiar de versión:
+        helm upgrade {{ .Release.Name }} ./helm/microservices-app \
+          --reuse-values --set blueGreen.activeVersion=blue   # o green
+{{- end }}
+
+{{- if .Values.canary.enabled }}
+  [3] CANARY — Auth-API (namespace: {{ .Values.namespaces.back }})
+      Peso canary: {{ .Values.canary.canaryReplicas }} / {{ add .Values.canary.stableReplicas .Values.canary.canaryReplicas }} pods
+      (≈{{ div (mul .Values.canary.canaryReplicas 100) (add .Values.canary.stableReplicas .Values.canary.canaryReplicas) }}% del tráfico)
+
+      Para promover el canary a estable:
+        bash scripts/canary-promote.sh
+
+      Para hacer rollback del canary:
+        bash scripts/canary-rollback.sh
+{{- end }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  CERT-MANAGER ({{ .Values.certManager.issuerType | upper }})
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Emisor  : {{ include "microservices-app.certIssuerName" . }}
+  Dominio : {{ .Values.certManager.certificate.domain }}
+  Secret  : {{ .Values.certManager.certificate.secretName }}
+
+  Verificar certificado:
+    kubectl -n {{ .Values.namespaces.front }} get certificate
+    kubectl -n {{ .Values.namespaces.front }} describe certificate frontend-tls
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  URLS DE ACCESO
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Frontend  : http://localhost:{{ .Values.frontend.nodePort }}
+              https://{{ .Values.ingress.host }} (si hay Ingress + DNS)
+  Zipkin    : http://localhost:{{ .Values.zipkin.nodePort }}
+
+  Credenciales de prueba: admin/admin · johnd/foo · janed/ddd
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  VERIFICAR ESTADO
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  kubectl get pods -n {{ .Values.namespaces.front }}
+  kubectl get pods -n {{ .Values.namespaces.back }}
+  kubectl get pods -n {{ .Values.namespaces.db }}
+  kubectl get hpa   -n {{ .Values.namespaces.back }}
+  kubectl get certificate -n {{ .Values.namespaces.front }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SCRIPTS DE GESTIÓN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  bash scripts/blue-green-switch.sh blue    # cambiar frontend a blue
+  bash scripts/blue-green-switch.sh green   # cambiar frontend a green
+  bash scripts/canary-promote.sh            # promover canary → estable
+  bash scripts/canary-rollback.sh           # rollback canary
+  bash scripts/deploy.sh --help             # despliegue completo
+

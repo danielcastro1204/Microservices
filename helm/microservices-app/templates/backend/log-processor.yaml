@@ -1,0 +1,67 @@
+{{/* ─── Log-Message-Processor — Estrategia: Rolling Update ─── */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-message-processor
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: log-message-processor
+    role: backend
+    deployment-strategy: rolling-update
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.logProcessor }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: log-message-processor
+  template:
+    metadata:
+      labels:
+        app: log-message-processor
+        role: backend
+    spec:
+      initContainers:
+        - name: wait-for-redis
+          image: busybox:1.28
+          command:
+            - sh
+            - -c
+            - |
+              until nslookup {{ .Values.config.redisHost }}; do
+                echo "Esperando DNS de Redis..."
+                sleep 2
+              done
+              until nc -z {{ .Values.config.redisHost }} {{ .Values.config.redisPort }}; do
+                echo "Esperando Redis en {{ .Values.config.redisHost }}:{{ .Values.config.redisPort }}..."
+                sleep 2
+              done
+              echo "Redis disponible."
+      containers:
+        - name: log-message-processor
+          image: {{ .Values.images.logProcessor.repository }}:{{ .Values.images.logProcessor.tag }}
+          imagePullPolicy: {{ .Values.images.logProcessor.pullPolicy }}
+          env:
+            - name: REDIS_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: REDIS_HOST
+            - name: REDIS_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: REDIS_PORT
+            - name: REDIS_CHANNEL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: REDIS_CHANNEL
+            - name: ZIPKIN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ZIPKIN_URL
+          resources:
+            {{- toYaml .Values.resources.logProcessor | nindent 12 }}

@@ -1,0 +1,46 @@
+╔══════════════════════════════════════════════════════════════════╗
+║       Monitoring Stack — desplegado con Helm ✓                  ║
+╚══════════════════════════════════════════════════════════════════╝
+
+Release : {{ .Release.Name }}
+Chart   : {{ .Chart.Name }}-{{ .Chart.Version }}
+Namespace: {{ .Values.namespace }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  URLS DE ACCESO
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Prometheus   : http://localhost:{{ .Values.prometheus.nodePort }}
+  Grafana      : http://localhost:{{ .Values.grafana.nodePort }}
+                 usuario: {{ .Values.grafana.adminUser }}
+                 password: {{ .Values.grafana.adminPassword }}
+  Alertmanager : http://localhost:{{ .Values.alertmanager.nodePort }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  DASHBOARDS PRE-CONFIGURADOS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  - Microservices App — K8s Overview
+    Incluye: pods running, CPU/mem, HPAs, Blue/Green status,
+             Canary vs Stable réplicas, crashloops
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ALERTAS CONFIGURADAS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  - PodCrashLooping    (crítica) → reinicio > 1 vez en 5 min
+  - PodNotRunning      (warning) → pod no está en Running/Succeeded
+  - NodeCPUHigh        (warning) → CPU > 85%
+  - NodeMemoryHigh     (warning) → Mem > 85%
+  - NodeDiskHigh       (warning) → Disco > 80%
+  - DeploymentUnavailable (crítica) → 0 réplicas disponibles
+  - NodeNotReady       (crítica) → nodo no Ready
+  - CanaryErrorRateHigh (crítica) → error rate canary > 5%
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  VERIFICAR ESTADO
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  kubectl get pods -n {{ .Values.namespace }}
+  kubectl top nodes
+  kubectl top pods -n back

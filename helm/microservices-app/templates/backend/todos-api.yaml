@@ -1,0 +1,96 @@
+{{/* ─── Todos-API — Estrategia: Rolling Update ─────────────── */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: todos-api
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: todos-api
+    role: backend
+    deployment-strategy: rolling-update
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas.todosApi }}
+  {{- end }}
+  strategy:
+    {{- include "microservices-app.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      app: todos-api
+  template:
+    metadata:
+      labels:
+        app: todos-api
+        role: backend
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8082"
+    spec:
+      containers:
+        - name: todos-api
+          image: {{ .Values.images.todosApi.repository }}:{{ .Values.images.todosApi.tag }}
+          imagePullPolicy: {{ .Values.images.todosApi.pullPolicy }}
+          ports:
+            - containerPort: 8082
+          env:
+            - name: TODO_API_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: TODO_API_PORT
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: JWT_SECRET
+            - name: REDIS_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: REDIS_HOST
+            - name: REDIS_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: REDIS_PORT
+            - name: REDIS_CHANNEL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: REDIS_CHANNEL
+            - name: ZIPKIN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ZIPKIN_URL
+          resources:
+            {{- toYaml .Values.resources.todosApi | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: 8082
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8082
+            initialDelaySeconds: 30
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: todos-api
+  namespace: {{ .Values.namespaces.back }}
+  labels:
+    app: todos-api
+    role: backend
+    {{- include "microservices-app.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: todos-api
+  ports:
+    - name: http
+      port: 8082
+      targetPort: 8082
+  type: ClusterIP
