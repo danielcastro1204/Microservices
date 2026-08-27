@@ -307,13 +307,3 @@ Este proyecto está bajo licencia **MIT** — ver [LICENSE](LICENSE) para detall
 El código de los microservicios en [`app/`](app) mantiene su licencia original — ver [`app/LICENSE`](app/LICENSE).
 
 La infraestructura de Kubernetes, Helm charts, scripts y configuración se distribuyen bajo licencia MIT.
-
-## Contribuciones
-
-¡Las contribuciones son bienvenidas! Por favor, consulta [CONTRIBUTING.md](CONTRIBUTING.md) para:
-- Cómo reportar bugs
-- Cómo proponer features
-- Proceso de Pull Requests
-- Estándares de código
-
-Para reportar vulnerabilidades de seguridad, consulta [SECURITY.md](SECURITY.md).
